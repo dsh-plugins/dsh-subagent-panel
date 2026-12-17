@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { Icon, type DshLoaderUi } from '@dsh-plugin/dsh-loader/client';
+import { Icon } from '@dsh-plugin/dsh-ui-components';
 import type { ConversationSummary } from '../model.js';
 import { endpoint, usePolling } from './api.js';
 import { sessionModels, taskModelView, type ModelProjectionSource, type ModelSelectionView, type ModelView } from './models.js';
@@ -54,7 +54,7 @@ function sameTargets(current: CatalogTarget[], next: CatalogTarget[]): boolean {
 export function NativeCatalog({ sessionId, useSessions, parentSessionId, lineage, ui, open }: CatalogProps & {
   parentSessionId?: string;
   lineage?: boolean;
-  ui: DshLoaderUi;
+  ui: { onDomSettled(listener: () => void): () => void };
   open(parent: string, task: ConversationSummary): void;
 }): React.ReactElement {
   const marker = React.useRef<HTMLSpanElement>(null);

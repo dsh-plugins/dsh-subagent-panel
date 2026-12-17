@@ -1,9 +1,12 @@
 import type { Readable, Writable, Duplex } from 'node:stream';
-import type { CordisContext } from '@dsh-plugin/dsh-loader';
 
-/** 只声明本插件使用的宿主公开接口，服务实例由 dsh-loader 提供。 */
-export interface HostContext extends CordisContext {
+/** 只声明本插件使用的宿主公开接口。 */
+export interface HostContext {
+  baseUrl?: string;
   readonly registry: PluginRegistry;
+  get(key: string): unknown;
+  effect(fn: () => (() => void | Promise<void>) | Promise<void> | void, label?: string): unknown;
+  inject?(deps: readonly string[], callback: (scope: HostContext) => void): unknown;
   on(event: string, callback: (...args: any[]) => void): () => void;
 }
 

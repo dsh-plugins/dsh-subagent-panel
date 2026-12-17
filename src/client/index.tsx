@@ -1,7 +1,9 @@
 import * as React from 'react';
 import ArrowUp from '@icon-park/react/es/icons/ArrowUp';
 import Send from '@icon-park/react/es/icons/Send';
-import { DshMenu, Icon, Scrollbar, Markdown, injectStyle, type DshLoaderUi } from '@dsh-plugin/dsh-loader/client';
+import { MarkdownText, Menu, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives';
+import { Icon, Scrollbar } from '@dsh-plugin/dsh-ui-components';
+import { mountPluginConfig } from '@dsh-plugin/dsh-config-api/client';
 import { PACKAGE, type Conversation, type ConversationSummary, type TranscriptItem } from '../model.js';
 import { endpoint, parseResource, request, resource, usePolling } from './api.js';
 import { taskModelView } from './models.js';
@@ -10,11 +12,19 @@ import { timeline } from './timeline.js';
 import { NativeCatalog, type CatalogProps, type LineageProps } from './catalog.js';
 
 export const name = PACKAGE;
-export const inject = ['dshLoaderUi', 'slots', 'sidebarRight', 'sidebarRightTabs'];
+export const inject = ['slots', 'sidebarRight', 'sidebarRightTabs'];
+
+const markdownLabels: MarkdownLabels = {
+  code: { copyLabel: '复制', copiedLabel: '已复制' },
+  footnotes: '脚注',
+};
 
 interface ClientContext {
-  dshLoaderUi: DshLoaderUi;
+  get(key: string): unknown;
   effect(effect: () => (() => void), label?: string): unknown;
+  slots?: Slots;
+  sidebarRight?: Sidebar;
+  sidebarRightTabs?: Tabs;
 }
 interface Slots {
   inject(name: string, callback: () => (() => void)): () => void;
@@ -35,21 +45,80 @@ interface Tabs {
   register(options: { id: string; kind: string; keepMounted: boolean; patterns: string[]; title(address: string): string; canOpen(address: string): boolean }): () => void;
 }
 
+function injectStyle(owner: string, fileId: string, css: string): () => void {
+  const style = document.createElement('style');
+  style.dataset.plugin = owner;
+  style.dataset.pluginCss = `${owner}/${fileId}`;
+  style.textContent = css;
+  document.head.appendChild(style);
+  return () => { style.remove(); };
+}
+
+function createDomSettled(): { onDomSettled(listener: () => void): () => void } {
+  const listeners = new Set<() => void>();
+  let observer: MutationObserver | undefined;
+  let frame = 0;
+
+  const schedule = (): void => {
+    if (frame || listeners.size === 0) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      for (const listener of [...listeners]) {
+        listener();
+      }
+    });
+  };
+
+  return {
+    onDomSettled(listener) {
+      listeners.add(listener);
+      if (!observer) {
+        const root = document.body ?? document.documentElement;
+        if (root) {
+          observer = new MutationObserver(schedule);
+          observer.observe(root, { childList: true, subtree: true });
+        }
+      }
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          if (frame) {
+            cancelAnimationFrame(frame);
+            frame = 0;
+          }
+          observer?.disconnect();
+          observer = undefined;
+        }
+      };
+    },
+  };
+}
+
 /** 通过官方槽位注册右侧标签页，并为原生目录中的外部任务补充打开入口。 */
 export function apply(ctx: ClientContext): void {
-  const service = <T,>(key: string): T => {
-    const value = ctx.dshLoaderUi.services?.get(key);
+  const service = <T,>(key: string, direct?: T): T => {
+    const value = direct ?? (ctx.get(key) as T | undefined);
     if (!value) {
       throw new Error(`子智能体面板缺少客户端服务：${key}`);
     }
-    return value as T;
+    return value;
   };
-  const slots = service<Slots>('slots');
-  const sidebar = service<Sidebar>('sidebarRight');
-  const tabs = service<Tabs>('sidebarRightTabs');
+  const slots = service<Slots>('slots', ctx.slots);
+  const sidebar = service<Sidebar>('sidebarRight', ctx.sidebarRight);
+  const tabs = service<Tabs>('sidebarRightTabs', ctx.sidebarRightTabs);
+  const clientCtx: Parameters<typeof mountPluginConfig>[0] = {
+    slots: slots as unknown as Parameters<typeof mountPluginConfig>[0]['slots'],
+    get: key => ctx.get(key) ?? (key === 'slots' ? slots : undefined),
+    effect: fn => ctx.effect(() => fn() ?? (() => {})),
+  };
+  mountPluginConfig(clientCtx, {
+    id: 'dsh-subagent-panel',
+    packageName: name,
+  });
+  const domUi = createDomSettled();
   const open = (parent: string, task: ConversationSummary) => sidebar.openResource(resource(parent, task.id, task.title), { kind: 'external-subagent', preferNewPane: false });
   function Catalog(props: CatalogProps): React.ReactElement {
-    return <NativeCatalog {...props} ui={ctx.dshLoaderUi} open={open} />;
+    return <NativeCatalog {...props} ui={domUi} open={open} />;
   }
   const decorateLineage = () => {
     const slot = 'conversation.session.header.lineage';
@@ -79,7 +148,7 @@ export function apply(ctx: ClientContext): void {
             const summary = state.byId[props.lineageSessionId];
             return summary?.origin === 'subagent' ? summary.parentId : undefined;
           });
-          return <span data-dsp-lineage="" style={{ display: 'contents' }}><Original {...props} /><NativeCatalog {...props} sessionId={props.lineageSessionId} parentSessionId={parent} lineage ui={ctx.dshLoaderUi} open={open} /></span>;
+          return <span data-dsp-lineage="" style={{ display: 'contents' }}><Original {...props} /><NativeCatalog {...props} sessionId={props.lineageSessionId} parentSessionId={parent} lineage ui={domUi} open={open} /></span>;
         };
         dispose = slots.register({ name: slot, ...entry.options, priority: (entry.options.priority ?? 0) - 1, inject: entry.inject, locale: entry.locale }, decorated);
       } finally {
@@ -191,7 +260,7 @@ function TaskPanel({ parent, id, visible }: { parent: string; id: string; visibl
         <Scrollbar className="dsp-editor-scroll" aria-label="消息输入区"><div className="dsp-input-grow" data-draft={draft}><textarea className="dsp-input" rows={1} aria-label="发送给子智能体的消息" placeholder="发送消息，继续当前任务" value={draft} onChange={event => { setDraft(event.target.value); sendId.current = crypto.randomUUID(); }} disabled={working || !task} maxLength={100000}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (draft.trim() && !working) { void operate('send'); } } }} /></div></Scrollbar>
         <div className="dsp-compose-actions">
-          <DshMenu open={menuOpen && visible} onClose={() => { setMenuOpen(false); }} side="top" portal
+          <Menu open={menuOpen && visible} onClose={() => { setMenuOpen(false); }} side="top" portal
             anchor={<button type="button" className="dsp-button dsp-icon-button dsp-menu-trigger" aria-label="会话操作" title="会话操作" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => { setMenuOpen(!menuOpen); }}><Icon name="More" size={18} /></button>}
             items={[{ id: 'refresh', label: '刷新记录', icon: <Icon name="Refresh" size={16} /> }, { id: 'release', label: '释放进程，保留会话', icon: <Icon name="Close" size={16} />, disabled: working || !task || task.status === 'closed' }]}
             onSelect={operation => { setMenuOpen(false); if (operation === 'refresh') { refresh(); } else { void operate('release'); } }} />
@@ -219,10 +288,10 @@ function Item({ item }: { item: TranscriptItem }): React.ReactElement | null {
     </details>;
   }
   if (item.kind === 'tool' || item.kind === 'reasoning') {
-    return <details className="dsp-item dsp-detail" open={open}><summary onClick={event => { event.preventDefault(); setExpanded(!open); }}><Icon name={item.kind === 'reasoning' ? 'Diamond' : 'Terminal'} size={14} /><span className="dsp-detail-title">{item.kind === 'reasoning' ? '思考过程' : item.title || '工具调用'}</span>{item.status === 'running' && <span className="dsp-dot running" />}{item.status === 'error' && <span className="dsp-failed">失败</span>}<Icon name="ChevronDown" size={12} className="dsp-chevron" /></summary><div className="dsp-detail-body">{item.input && <pre className="dsp-code">{item.input}</pre>}{item.kind === 'reasoning' ? <Markdown>{item.text}</Markdown> : item.text && <pre className="dsp-code">{item.text}</pre>}</div></details>;
+    return <details className="dsp-item dsp-detail" open={open}><summary onClick={event => { event.preventDefault(); setExpanded(!open); }}><Icon name={item.kind === 'reasoning' ? 'Diamond' : 'Terminal'} size={14} /><span className="dsp-detail-title">{item.kind === 'reasoning' ? '思考过程' : item.title || '工具调用'}</span>{item.status === 'running' && <span className="dsp-dot running" />}{item.status === 'error' && <span className="dsp-failed">失败</span>}<Icon name="ChevronDown" size={12} className="dsp-chevron" /></summary><div className="dsp-detail-body">{item.input && <pre className="dsp-code">{item.input}</pre>}{item.kind === 'reasoning' ? <MarkdownText text={item.text} streaming={item.status === 'running'} labels={markdownLabels} /> : item.text && <pre className="dsp-code">{item.text}</pre>}</div></details>;
   }
   return <div className={`dsp-item dsp-item-${item.kind}`}>
-    {item.kind === 'assistant' ? <Markdown>{item.text}</Markdown> : item.text}
+    {item.kind === 'assistant' ? <MarkdownText text={item.text} streaming={item.status === 'running'} labels={markdownLabels} /> : item.text}
   </div>;
 }
 

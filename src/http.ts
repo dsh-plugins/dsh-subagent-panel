@@ -1,21 +1,84 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { HostAPI } from '@dsh-plugin/dsh-loader';
 import { API, object, text } from './model.js';
 import type { Conversations } from './conversations.js';
 
+interface BrowserPeerLike {
+  readonly principal?: { readonly kind?: string };
+  readonly signal?: AbortSignal;
+}
+
+interface HostWebServerLike {
+  register(options: {
+    kind: 'prefix';
+    path: string;
+    auth: 'required';
+    handler: (request: IncomingMessage, response: ServerResponse, peer?: BrowserPeerLike) => void | Promise<void>;
+  }): () => void;
+}
+
+interface HostConnectionLike {
+  admit?(request: IncomingMessage): { readonly rejection: number } | { readonly peer?: BrowserPeerLike } | undefined;
+  authorizeIndex?(request: IncomingMessage, response: ServerResponse): boolean;
+}
+
+function authorize(
+  ctx: { get(key: string): unknown },
+  request: IncomingMessage,
+  response: ServerResponse,
+  peer?: BrowserPeerLike,
+): boolean {
+  let resolved = peer;
+  if (!resolved) {
+    const connection = ctx.get('connection') as HostConnectionLike | undefined;
+    if (typeof connection?.admit === 'function') {
+      const admission = connection.admit(request);
+      if (admission && 'rejection' in admission) {
+        reply(response, admission.rejection, { error: '拒绝访问子智能体。' });
+        return false;
+      }
+      resolved = admission?.peer;
+    } else if (typeof connection?.authorizeIndex === 'function') {
+      return connection.authorizeIndex(request, response);
+    } else {
+      reply(response, 503, { error: '宿主浏览器认证不可用。' });
+      return false;
+    }
+  }
+  if (!resolved) {
+    reply(response, 503, { error: '宿主浏览器认证不可用。' });
+    return false;
+  }
+  if (resolved.signal?.aborted) {
+    reply(response, 401, { error: '浏览器会话已过期，请刷新页面。' });
+    return false;
+  }
+  if (resolved.principal && resolved.principal.kind && resolved.principal.kind !== 'owner') {
+    reply(response, 403, { error: '需要所有者权限。' });
+    return false;
+  }
+  return true;
+}
+
 /** 所有读取和控制都使用宿主浏览器鉴权，并要求同源请求。 */
-export function registerHttp(loader: HostAPI, conversations: Conversations): () => void {
-  const connection = loader.services.get('connection') as { authorizeIndex(request: IncomingMessage, response: ServerResponse): boolean };
-  return loader.web.register(API, (request: IncomingMessage, response: ServerResponse) => {
-    void (async () => {
-      if (!connection.authorizeIndex(request, response)) {
-        return;
-      }
-      const origin = request.headers.origin;
-      if (request.headers['sec-fetch-site'] === 'cross-site' || (origin && new URL(origin).host !== request.headers.host)) {
-        reply(response, 403, { error: '拒绝跨站访问子智能体。' });
-        return;
-      }
+export function registerHttp(ctx: { get(key: string): unknown }, conversations: Conversations): () => void {
+  const webServer = ctx.get('webServer') as HostWebServerLike | undefined;
+  if (typeof webServer?.register !== 'function') {
+    throw new Error('[dsh-subagent-panel] webServer 服务不可用');
+  }
+  return webServer.register({
+    kind: 'prefix',
+    path: API,
+    auth: 'required',
+    handler(request: IncomingMessage, response: ServerResponse, peer?: BrowserPeerLike) {
+      void (async () => {
+        if (!authorize(ctx, request, response, peer)) {
+          return;
+        }
+        const origin = request.headers.origin;
+        if (request.headers['sec-fetch-site'] === 'cross-site' || (origin && new URL(origin).host !== request.headers.host)) {
+          reply(response, 403, { error: '拒绝跨站访问子智能体。' });
+          return;
+        }
       const url = new URL(request.url ?? '/', 'http://localhost');
       const parts = url.pathname.slice(API.length).split('/').filter(Boolean);
       const parent = url.searchParams.get('parent');
@@ -55,7 +118,8 @@ export function registerHttp(loader: HostAPI, conversations: Conversations): () 
       if (!response.destroyed && !response.writableEnded) {
         reply(response, (error as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 400, { error: error instanceof Error ? error.message : String(error) });
       }
-    });
+      });
+    },
   });
 }
 

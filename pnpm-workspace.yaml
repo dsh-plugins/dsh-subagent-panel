@@ -1,2 +1,7 @@
 allowBuilds:
   esbuild: true
+minimumReleaseAgeExclude:
+  - '@arco-design/web-react'
+  - '@dsh-plugin/dsh-config-api'
+  - '@dsh-plugin/dsh-ui-components'
+  - '@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.3'
