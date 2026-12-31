@@ -26,9 +26,8 @@
 
 ## 环境要求
 
-- Node.js `>=24.9.0`。
-- DSH `>=0.2.2-rc.3 <0.2.3`。
-- `@dsh-plugin/dsh-loader` 2.0；本地验证版本为 `2.0.0-dev.43473963317`，需包含共享的 `Markdown` 和 `Scrollbar` 导出。
+- Node.js `>=24.22.3 || >=26.13.1`。
+- DSH `^0.4.1-alpha.1`。
 - 启用要使用的官方插件：`@deepseek-ai/dsh-subagent-codex` 和/或 `@deepseek-ai/dsh-subagent-claude-code`。
 - 原生 Codex / Claude Code 已有可用登录或在官方插件的 `env` 中显式配置凭据。
 
@@ -57,8 +56,7 @@ dsh plugin --profile web add "C:\Projects\self\dsh-plugins\dsh-subagent-panel"
 缺少依赖时先安装所需插件：
 
 ```powershell
-dsh plugin --profile web add @dsh-plugin/dsh-loader@2.0.0-dev.43473963317
-dsh plugin --profile web add @deepseek-ai/dsh-subagent-codex@0.2.2-rc.3 @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.3
+dsh plugin --profile web add @deepseek-ai/dsh-subagent-codex@0.4.1-alpha.1 @deepseek-ai/dsh-subagent-claude-code@0.4.1-alpha.1
 ```
 
 使用 DSH Launcher 时，应使用启动器当前 DSH 版本的命令行入口。安装后重启 DSH Web 并刷新浏览器；修改宿主端代码后同样需要重启。
@@ -90,10 +88,10 @@ node $dshBin plugin --profile web add 'C:\Projects\self\dsh-plugins\dsh-subagent
 
 ## 实现与验证
 
-- 宿主通过 dsh-loader 注册鉴权 HTTP 接口，并通过 Cordis 公开注册表读取官方提供方的有效配置。
+- 宿主注册鉴权 HTTP 接口，并通过 Cordis 公开注册表读取官方提供方的有效配置。
 - Codex 使用固定版本 `@openai/codex@0.153.4` 的 app-server；Claude 使用 `@anthropic-ai/claude-agent-sdk@0.3.263` 的持续输入流。
 - 子进程由 DSH `subprocess` 服务持有，插件卸载时等待退出并保存记录。
-- 客户端使用官方槽位、右侧标签服务、宿主 React 和 dsh-loader 共享 UI；通过带 revision 的轮询获取增量状态，前台间隔约 750 毫秒。
+- 客户端使用官方槽位、右侧标签服务、宿主 React 和 `@dsh-plugin/dsh-ui-components`；通过带 revision 的轮询获取增量状态，前台间隔约 750 毫秒。
 - 目录入口按父会话与任务 ID 关联记录，在原生条目的箭头预留位置挂载；没有面板记录的外部任务保持原状。插件卸载时撤销槽位包装、箭头及键盘处理。
 - 模型标识取自宿主会话的模型选择投影（原生子智能体）与 Codex / Claude 协议响应或提供方配置（外部任务）；没有可显示的路由时不占位。
 - `pnpm check` 执行类型检查、协议解析回归检查及构建。

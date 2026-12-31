@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | `idleMinutes` | `30` | `1`–`1440` | 空闲超过指定分钟数后释放原生进程，每分钟检查一次 |
 
-配置由 dsh-loader 的设置表单保存到当前 profile 的 `config/dsh-subagent-panel/config.json`，无需手动编辑挂载补丁。
+配置由 `@dsh-plugin/dsh-config-api` 保存到当前 profile 的 `config/dsh-subagent-panel/config.json`，无需手动编辑挂载补丁。
 
 官方插件的 `providerName`、`model`、`env`、`permissionMode`、`disposeGraceMs` 在启动或恢复进程时读取。面板沿用官方非交互权限策略：Codex 的额外审批与用户输入请求会被拒绝并显示提示；Claude 的权限请求由配置允许或拒绝，面板不额外授权。
 
